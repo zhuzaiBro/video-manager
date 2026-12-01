@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -215,6 +216,34 @@ func TestNonAdminCannotUpdateCourse(t *testing.T) {
 	}
 	if len(source.writes) != 0 {
 		t.Fatal("non-admin write was issued")
+	}
+}
+
+func TestAdminCanCreateEditAndClearCourseTopics(t *testing.T) {
+	const id = "8b1b5d4e-6a7c-4d11-9a1e-0d4c2b6f8a10"
+	source := &fakeSource{tables: map[string][]map[string]any{"user_profiles": {{"id": id, "is_admin": true}}}}
+	router := testRouter(source)
+	token := signUser(t, id)
+	for _, tc := range []struct {
+		method, path, body string
+		category           any
+		tags               []string
+	}{
+		{http.MethodPost, "/api/platform/admin/courses", `{"title":"Test","category":" 编程基础 ","tags":[" Rust ","rust","所有权",""]}`, "编程基础", []string{"Rust", "所有权"}},
+		{http.MethodPatch, "/api/platform/courses/" + id, `{"category":null,"tags":[]}`, nil, []string{}},
+	} {
+		response := perform(router, tc.method, tc.path, tc.body, token)
+		if response.Code < 200 || response.Code >= 300 {
+			t.Fatalf("%s: %d %s", tc.method, response.Code, response.Body.String())
+		}
+		payload := source.writes[len(source.writes)-1].Payload.(map[string]any)
+		if payload["category"] != tc.category || !reflect.DeepEqual(payload["tags"], tc.tags) {
+			t.Fatalf("%s payload: %#v", tc.method, payload)
+		}
+	}
+	response := perform(router, http.MethodPatch, "/api/platform/courses/"+id, `{"tags":[7]}`, token)
+	if response.Code != http.StatusBadRequest || len(source.writes) != 2 {
+		t.Fatalf("invalid tags: %d, %d writes", response.Code, len(source.writes))
 	}
 }
 

@@ -24,7 +24,7 @@ func (s *Service) ListCourses(ctx context.Context, caller Caller, status string,
 	}
 	result, err := s.many(ctx, caller, Query{
 		Table:   "courses",
-		Select:  "id,title,description,cover_image_url,price,is_free,status,sort_order,created_by,created_at,updated_at",
+		Select:  "id,title,description,category,tags,cover_image_url,price,is_free,status,sort_order,created_by,created_at,updated_at",
 		Filters: filters,
 		Orders:  []Order{{Column: "sort_order"}, {Column: "created_at"}},
 		Limit:   200,
@@ -44,7 +44,7 @@ func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID stri
 	}
 	course, err := s.one(ctx, caller, Query{
 		Table:   "courses",
-		Select:  "id,title,description,cover_image_url,price,is_free,status,created_at",
+		Select:  "id,title,description,category,tags,cover_image_url,price,is_free,status,created_at",
 		Filters: []Filter{{Column: "id", Op: "eq", Value: courseID}},
 		Limit:   1,
 	})
@@ -175,6 +175,8 @@ func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID stri
 			"id":            course["id"],
 			"title":         course["title"],
 			"description":   course["description"],
+			"category":      course["category"],
+			"tags":          course["tags"],
 			"coverImageUrl": course["cover_image_url"],
 			"price":         course["price"],
 			"isFree":        course["is_free"],
@@ -195,6 +197,9 @@ func (s *Service) UpdateCourse(ctx context.Context, caller Caller, courseID stri
 		return nil, invalid("课程标识不合法")
 	}
 	updates := map[string]any{}
+	if err := applyCourseTopics(input, updates); err != nil {
+		return nil, err
+	}
 	if _, ok := input["title"]; ok {
 		title := stringField(input, "title")
 		if title == "" {
@@ -234,13 +239,50 @@ func (s *Service) UpdateCourse(ctx context.Context, caller Caller, courseID stri
 	}
 	result, err := s.source.Write(ctx, caller, http.MethodPatch, Query{
 		Table:   "courses",
-		Select:  "id,title,description,cover_image_url,price,is_free,status,sort_order,created_at,updated_at",
+		Select:  "id,title,description,category,tags,cover_image_url,price,is_free,status,sort_order,created_at,updated_at",
 		Filters: []Filter{{Column: "id", Op: "eq", Value: courseID}},
 	}, updates)
 	if err != nil {
 		return nil, err
 	}
+	if len(result.Rows) == 0 {
+		return nil, notFound("课程不存在")
+	}
 	return result.Rows[0], nil
+}
+
+func applyCourseTopics(input, values map[string]any) error {
+	if raw, exists := input["category"]; exists {
+		name, ok := raw.(string)
+		if raw != nil && !ok {
+			return invalid("课程分类必须是文本")
+		}
+		values["category"] = nullable(strings.TrimSpace(name))
+	}
+	raw, exists := input["tags"]
+	if !exists {
+		return nil
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return invalid("课程标签必须是文本列表")
+	}
+	tags := make([]string, 0, len(items))
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		tag, ok := item.(string)
+		if !ok {
+			return invalid("课程标签必须是文本")
+		}
+		tag = strings.TrimSpace(tag)
+		key := strings.ToLower(tag)
+		if tag != "" && !seen[key] {
+			seen[key] = true
+			tags = append(tags, tag)
+		}
+	}
+	values["tags"] = tags
+	return nil
 }
 
 func (s *Service) SaveProgress(ctx context.Context, caller Caller, input map[string]any) (map[string]any, error) {

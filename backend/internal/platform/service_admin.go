@@ -22,12 +22,16 @@ func (s *Service) CreateCourse(ctx context.Context, caller Caller, input map[str
 	if count.Count != nil {
 		total = *count.Count
 	}
-	result, err := s.source.Write(ctx, caller, http.MethodPost, Query{
-		Table: "courses", Select: "id,title,description,sort_order,status,created_at",
-	}, map[string]any{
+	values := map[string]any{
 		"title": title, "description": nullable(stringField(input, "description")),
 		"sort_order": total, "created_by": caller.UserID, "status": "draft",
-	})
+	}
+	if err := applyCourseTopics(input, values); err != nil {
+		return nil, err
+	}
+	result, err := s.source.Write(ctx, caller, http.MethodPost, Query{
+		Table: "courses", Select: "id,title,description,category,tags,sort_order,status,created_at",
+	}, values)
 	if err != nil {
 		return nil, err
 	}
