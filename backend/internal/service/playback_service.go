@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -13,8 +14,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	cosclient "github.com/zood/video-manager/internal/cos"
 	"github.com/zood/video-manager/internal/config"
+	cosclient "github.com/zood/video-manager/internal/cos"
 	"github.com/zood/video-manager/internal/model"
 	redisclient "github.com/zood/video-manager/internal/redis"
 	"github.com/zood/video-manager/internal/repository"
@@ -22,11 +23,12 @@ import (
 )
 
 type PlaybackService struct {
-	cfg    *config.Config
-	videos *repository.VideoRepository
-	usage  *repository.UsageRepository
-	redis  *redisclient.Client
-	cos    *cosclient.Client
+	platformDB *sql.DB
+	cfg        *config.Config
+	videos     *repository.VideoRepository
+	usage      *repository.UsageRepository
+	redis      *redisclient.Client
+	cos        *cosclient.Client
 }
 
 func NewPlaybackService(
@@ -45,12 +47,11 @@ func NewPlaybackService(
 	}
 }
 
-type PlayResult struct {
-	PlayURL  string `json:"playUrl"`
-	ExpireAt int64  `json:"expireAt"`
+func (s *PlaybackService) SetPlatformDB(db *sql.DB) {
+	s.platformDB = db
 }
 
-func (s *PlaybackService) Play(ctx context.Context, userID string, videoID uuid.UUID, accessToken string) (*PlayResult, error) {
+func (s *PlaybackService) playableVideo(ctx context.Context, userID string, videoID uuid.UUID) (*model.Video, error) {
 	video, err := s.videos.FindByID(videoID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -60,6 +61,31 @@ func (s *PlaybackService) Play(ctx context.Context, userID string, videoID uuid.
 	}
 	if video.Status != model.VideoStatusReady {
 		return nil, ErrVideoNotReady
+	}
+	if s.cfg.PlatformDataSource == "postgres" {
+		if s.platformDB == nil {
+			return nil, errors.New("course publication database unavailable")
+		}
+		var visible bool
+		if err := s.platformDB.QueryRowContext(ctx, "SELECT public.course_video_playable($1, $2)", videoID.String(), userID).Scan(&visible); err != nil {
+			return nil, err
+		}
+		if !visible {
+			return nil, ErrVideoNotFound
+		}
+	}
+	return video, nil
+}
+
+type PlayResult struct {
+	PlayURL  string `json:"playUrl"`
+	ExpireAt int64  `json:"expireAt"`
+}
+
+func (s *PlaybackService) Play(ctx context.Context, userID string, videoID uuid.UUID, accessToken string) (*PlayResult, error) {
+	video, err := s.playableVideo(ctx, userID, videoID)
+	if err != nil {
+		return nil, err
 	}
 	if video.M3U8Path == nil || *video.M3U8Path == "" {
 		return nil, ErrVideoNotReady
@@ -130,15 +156,8 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 		return nil, err
 	}
 
-	video, err := s.videos.FindByID(videoID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrVideoNotFound
-		}
+	if _, err := s.playableVideo(ctx, userID, videoID); err != nil {
 		return nil, err
-	}
-	if video.Status != model.VideoStatusReady {
-		return nil, ErrVideoNotReady
 	}
 
 	if strings.HasSuffix(strings.ToLower(filename), ".m4s") {

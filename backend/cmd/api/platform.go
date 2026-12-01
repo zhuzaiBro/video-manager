@@ -19,9 +19,10 @@ import (
 	platformpg "github.com/zood/video-manager/internal/platform/postgres"
 	redisclient "github.com/zood/video-manager/internal/redis"
 	"github.com/zood/video-manager/internal/repository"
+	"github.com/zood/video-manager/internal/service"
 )
 
-func registerPlatform(lifetime context.Context, r *gin.Engine, cfg *config.Config, validator *auth.Validator, videos *repository.VideoRepository, blob platform.BlobStore, cache *redisclient.Client) {
+func registerPlatform(lifetime context.Context, r *gin.Engine, cfg *config.Config, validator *auth.Validator, videos *repository.VideoRepository, blob platform.BlobStore, cache *redisclient.Client, playback *service.PlaybackService) {
 	if cfg.PlatformDataSource != "postgres" {
 		log.Println("warning: platform API disabled, Supabase is not used; set PLATFORM_DATA_SOURCE=postgres")
 		return
@@ -39,6 +40,7 @@ func registerPlatform(lifetime context.Context, r *gin.Engine, cfg *config.Confi
 		log.Printf("warning: platform postgres unavailable, API disabled: %v", err)
 		return
 	}
+	playback.SetPlatformDB(pg.Pool())
 	const dataSource = "postgres"
 	service := platform.NewService(pg, nil, dataSource)
 	posts, err := gormplus.Use(pg.Pool(), gormplus.Platform)

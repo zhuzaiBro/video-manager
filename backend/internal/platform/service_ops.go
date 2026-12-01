@@ -83,7 +83,7 @@ func (s *Service) attachPublishedStats(ctx context.Context, caller Caller, cours
 	}
 	lessons, err := s.many(ctx, caller, Query{
 		Table: "lessons", Select: "id,chapter_id,duration,video_id",
-		Filters: []Filter{{Column: "chapter_id", Op: "in", Values: chapterIDs}}, Limit: 200,
+		Filters: []Filter{{Column: "chapter_id", Op: "in", Values: chapterIDs}, {Column: "is_published", Op: "eq", Value: "true"}}, Limit: 200,
 	})
 	if err != nil {
 		return err

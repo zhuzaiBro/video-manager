@@ -69,7 +69,7 @@ func main() {
 	r.GET("/health", handler.Health)
 	lifetime, stopSupport := context.WithCancel(context.Background())
 	defer stopSupport()
-	registerPlatform(lifetime, r, cfg, validator, videoRepo, cos, redis)
+	registerPlatform(lifetime, r, cfg, validator, videoRepo, cos, redis, playbackSvc)
 
 	api := r.Group("/api")
 	{
