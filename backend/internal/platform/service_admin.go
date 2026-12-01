@@ -114,13 +114,6 @@ func (s *Service) SaveLesson(ctx context.Context, caller Caller, id string, inpu
 	copyString(payload, input, "contentMarkdown", "content_markdown")
 	copyString(payload, input, "videoId", "video_id")
 	copyString(payload, input, "videoUrl", "video_url")
-	if raw, provided := input["isPublished"]; provided {
-		published, ok := raw.(bool)
-		if !ok {
-			return nil, invalid("上下架状态必须是布尔值")
-		}
-		payload["is_published"] = published
-	}
 	if _, ok := input["chapterId"]; ok {
 		chapterID := stringField(input, "chapterId")
 		if !IsUUID(chapterID) {
@@ -152,7 +145,7 @@ func (s *Service) SaveLesson(ctx context.Context, caller Caller, id string, inpu
 		return nil, invalid("课时标识不合法")
 	}
 	result, err := s.source.Write(ctx, caller, http.MethodPatch, Query{
-		Table: "lessons", Select: "id,chapter_id,title,video_id,video_url,is_published,sort_order,updated_at",
+		Table: "lessons", Select: "id,chapter_id,title,video_id,video_url,sort_order,updated_at",
 		Filters: []Filter{{Column: "id", Op: "eq", Value: id}},
 	}, payload)
 	if err != nil {

@@ -113,7 +113,7 @@ func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID stri
 	if len(chapterIDs) > 0 {
 		lessons, err = s.many(ctx, caller, Query{
 			Table:   "lessons",
-			Select:  "id,chapter_id,title,description,courseware_name,courseware_url,content_html,content_markdown,video_id,video_url,duration,is_free,is_published,sort_order",
+			Select:  "id,chapter_id,title,description,courseware_name,courseware_url,content_html,content_markdown,video_id,video_url,duration,is_free,sort_order",
 			Filters: []Filter{{Column: "chapter_id", Op: "in", Values: chapterIDs}},
 			Orders:  []Order{{Column: "sort_order"}},
 			Limit:   200,
@@ -149,7 +149,6 @@ func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID stri
 				"contentMarkdown": lesson["content_markdown"],
 				"durationSeconds": lesson["duration"],
 				"isFree":          free,
-				"isPublished":     lesson["is_published"],
 				"hasVideo":        hasVideo,
 				"isLocked":        hasVideo && !canWatch,
 				"accessReason":    reason,
