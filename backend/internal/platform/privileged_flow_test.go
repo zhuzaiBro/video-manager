@@ -20,9 +20,9 @@ type recordingPrivileged struct {
 
 func (p *recordingPrivileged) mark(name string) { p.called = append(p.called, name) }
 
-func (p *recordingPrivileged) GetAuthUser(context.Context, string) (AuthAccount, bool, error) {
-	p.mark("get-auth-user")
-	return AuthAccount{}, false, nil
+func (p *recordingPrivileged) SetMembership(_ context.Context, userID string, level, consultationID int) (map[string]any, error) {
+	p.mark("set-membership")
+	return map[string]any{"id": userID, "vip_level": level, "vip_expires_at": nil}, nil
 }
 func (p *recordingPrivileged) ListAuthUsers(context.Context) ([]AuthAccount, error) {
 	p.mark("list-auth-users")
@@ -46,10 +46,6 @@ func (p *recordingPrivileged) ReadProfile(context.Context, string) (map[string]a
 }
 func (p *recordingPrivileged) UpdateVip(context.Context, string, int, any) error {
 	p.mark("update-vip")
-	return nil
-}
-func (p *recordingPrivileged) MarkConsultationPaid(context.Context, int, string, string) error {
-	p.mark("mark-paid")
 	return nil
 }
 func (p *recordingPrivileged) ListProfiles(context.Context) ([]map[string]any, error) {
@@ -127,6 +123,31 @@ func TestMembershipRejectsAnonymousAndNonAdminBeforePrivilegedCall(t *testing.T)
 	}
 	if len(privileged.called) != 0 {
 		t.Fatalf("privileged client used for a non-admin: %#v", privileged.called)
+	}
+}
+
+func TestMembershipRejectsInvalidLevelsAndConsultations(t *testing.T) {
+	const adminID = "8b1b5d4e-6a7c-4d11-9a1e-0d4c2b6f8a10"
+	const target = "/api/platform/admin/users/22222222-2222-4222-8222-222222222222/membership"
+	privileged := &recordingPrivileged{}
+	router := privilegedRouter(&fakeSource{tables: map[string][]map[string]any{
+		"user_profiles": {{"id": adminID, "is_admin": true}},
+	}}, privileged)
+	token := signUser(t, adminID)
+	for _, body := range []string{
+		`{"vipLevel":-1}`, `{"vipLevel":1.5}`, `{"vipLevel":6}`, `{"vipLevel":null}`,
+		`{"vipLevel":1,"consultationRequestId":"bad"}`, `{"vipLevel":0,"consultationRequestId":42}`,
+	} {
+		if response := perform(router, http.MethodPatch, target, body, token); response.Code != http.StatusBadRequest {
+			t.Fatalf("body %s: status %d", body, response.Code)
+		}
+	}
+	if len(privileged.called) != 0 {
+		t.Fatalf("invalid input triggered a membership change: %v", privileged.called)
+	}
+	response := perform(router, http.MethodPatch, target, `{"vipLevel":1,"consultationRequestId":42}`, token)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"vip_level":1`) {
+		t.Fatalf("membership: %d %s", response.Code, response.Body.String())
 	}
 }
 

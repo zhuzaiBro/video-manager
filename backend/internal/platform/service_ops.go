@@ -257,34 +257,13 @@ func (s *Service) GrantMembership(ctx context.Context, caller Caller, targetID s
 	if vipLevel < 0 || vipLevel > 5 {
 		return nil, invalid("会员等级必须是 0-5 的整数")
 	}
-	ctx = WithCaller(ctx, caller)
-	profile, found, err := s.privileged.ReadProfile(ctx, targetID)
+	if consultationID < 0 || (consultationID > 0 && vipLevel == 0) {
+		return nil, invalid("咨询单只能用于开通会员")
+	}
+	profile, err := s.privileged.SetMembership(WithCaller(ctx, caller), targetID, vipLevel, consultationID)
 	if err != nil {
 		return nil, err
 	}
-	if !found {
-		account, ok, err := s.privileged.GetAuthUser(ctx, targetID)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, notFound("用户不存在")
-		}
-		if err := s.privileged.UpsertProfiles(ctx, []map[string]any{defaultProfile(account)}, false); err != nil {
-			return nil, err
-		}
-		profile = defaultProfile(account)
-	}
-	if err := s.privileged.UpdateVip(ctx, targetID, vipLevel, nil); err != nil {
-		return nil, err
-	}
-	if consultationID > 0 && vipLevel > 0 {
-		if err := s.privileged.MarkConsultationPaid(ctx, consultationID, targetID, time.Now().UTC().Format(time.RFC3339)); err != nil {
-			return nil, err
-		}
-	}
-	profile["vip_level"] = vipLevel
-	profile["vip_expires_at"] = nil
 	message := "已取消会员"
 	if vipLevel > 0 {
 		message = "已开通 VIP" + strconv.Itoa(vipLevel)

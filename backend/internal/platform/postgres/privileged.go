@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/zood/video-manager/internal/platform"
 )
 
@@ -91,12 +93,27 @@ func (s *Source) UpsertProfiles(ctx context.Context, rows []map[string]any, _ bo
 	})
 }
 
-func (s *Source) GetAuthUser(ctx context.Context, userID string) (platform.AuthAccount, bool, error) {
-	raw, err := s.adminJSON(ctx, `SELECT platform.admin_get_auth_user($1::uuid)`, userID)
-	if err != nil || len(raw) == 0 || string(raw) == "null" {
-		return platform.AuthAccount{}, false, err
+func (s *Source) SetMembership(ctx context.Context, userID string, level, consultationID int) (map[string]any, error) {
+	raw, err := s.adminJSON(ctx, `SELECT platform.admin_apply_membership($1::uuid, $2::integer, $3::bigint)`, userID, level, consultationID)
+	if err != nil {
+		var dbErr *pgconn.PgError
+		if errors.As(err, &dbErr) {
+			switch dbErr.Code {
+			case "P0002":
+				return nil, platform.NewError(http.StatusNotFound, "NOT_FOUND", "用户不存在")
+			case "ZC001":
+				return nil, platform.NewError(http.StatusConflict, "CONFLICT", "咨询单已处理或与用户不匹配，请刷新后核对")
+			}
+			log.Printf("admin_apply_membership failed (SQLSTATE %s)", dbErr.Code)
+			return nil, platform.NewError(http.StatusInternalServerError, "INTERNAL", "会员状态更新失败，请稍后重试")
+		}
+		return nil, err
 	}
-	return decodeAccount(raw)
+	var profile map[string]any
+	if err := json.Unmarshal(raw, &profile); err != nil {
+		return nil, err
+	}
+	return profile, nil
 }
 
 func (s *Source) ListAuthUsers(ctx context.Context) ([]platform.AuthAccount, error) {
@@ -173,17 +190,6 @@ func (s *Source) ListWatchLogsSince(ctx context.Context, since time.Time) ([]map
 		return []map[string]any{}, nil
 	}
 	return result.Rows, nil
-}
-
-func (s *Source) MarkConsultationPaid(ctx context.Context, requestID int, userID, paidAt string) error {
-	caller, err := callerFrom(ctx)
-	if err != nil {
-		return err
-	}
-	return s.withScope(ctx, caller, func(tx *sql.Tx) error {
-		_, execErr := tx.ExecContext(ctx, `SELECT platform.admin_mark_consultation_paid($1, $2::uuid, $3::timestamptz)`, requestID, userID, paidAt)
-		return mapDB(execErr)
-	})
 }
 
 func (s *Source) ListActiveTelegramAdmins(ctx context.Context) ([]int64, error) {

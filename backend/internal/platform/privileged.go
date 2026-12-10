@@ -19,14 +19,13 @@ type AuthAccount struct {
 // administrative operation that ordinary row level security cannot express.
 // Service code may call it only after it has checked the caller.
 type Privileged interface {
-	GetAuthUser(ctx context.Context, userID string) (AuthAccount, bool, error)
+	SetMembership(ctx context.Context, userID string, level, consultationID int) (map[string]any, error)
 	ListAuthUsers(ctx context.Context) ([]AuthAccount, error)
 	UpsertProfiles(ctx context.Context, rows []map[string]any, ignoreDuplicates bool) error
 	ReferralExists(ctx context.Context, referredUserID string) (bool, error)
 	InsertReferral(ctx context.Context, row map[string]any) error
 	ReadProfile(ctx context.Context, userID string) (map[string]any, bool, error)
 	UpdateVip(ctx context.Context, userID string, level int, expiresAt any) error
-	MarkConsultationPaid(ctx context.Context, requestID int, userID string, paidAt string) error
 	ListProfiles(ctx context.Context) ([]map[string]any, error)
 	ListWatchLogsSince(ctx context.Context, since time.Time) ([]map[string]any, error)
 	ListActiveTelegramAdmins(ctx context.Context) ([]int64, error)

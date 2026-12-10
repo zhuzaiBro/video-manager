@@ -39,11 +39,24 @@ func (h *Handler) grantMembership(c *gin.Context, caller Caller) {
 		writeErr(c, err)
 		return
 	}
-	vip := int(nonNegative(body["vipLevel"]))
-	if _, ok := body["vipLevel"]; !ok {
-		vip = 1
+	vip := 1
+	if raw, present := body["vipLevel"]; present {
+		level, ok := numberValue(raw)
+		if !ok || level != float64(int(level)) {
+			writeErr(c, invalid("会员等级必须是 0-5 的整数"))
+			return
+		}
+		vip = int(level)
 	}
-	consultation := int(nonNegative(body["consultationRequestId"]))
+	consultation := 0
+	if raw, present := body["consultationRequestId"]; present {
+		id, ok := numberValue(raw)
+		if !ok || id <= 0 || id != float64(int(id)) {
+			writeErr(c, invalid("咨询单 ID 必须是正整数"))
+			return
+		}
+		consultation = int(id)
+	}
 	row, err := h.service.GrantMembership(c.Request.Context(), caller, c.Param("id"), vip, consultation)
 	writeResult(c, row, err)
 }
