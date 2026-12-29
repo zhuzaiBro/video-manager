@@ -132,9 +132,10 @@ func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID stri
 			free := truthy(lesson["is_free"])
 			videoID := strings.TrimSpace(stringField(lesson, "video_id"))
 			hasVideo := videoID != ""
-			canWatch := hasVideo && loggedIn && (hasAccess || free)
+			preview := free && course["status"] == "published"
+			canWatch := hasVideo && (preview || (loggedIn && (hasAccess || free)))
 			var reason any
-			if hasVideo && !loggedIn {
+			if hasVideo && !canWatch && !loggedIn {
 				reason = "login"
 			} else if hasVideo && !canWatch {
 				reason = "purchase"
@@ -144,7 +145,7 @@ func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID stri
 				"title":           lesson["title"],
 				"description":     lesson["description"],
 				"coursewareName":  lesson["courseware_name"],
-				"coursewareUrl":   lesson["courseware_url"],
+				"coursewareUrl":   nil,
 				"contentHtml":     nil,
 				"contentMarkdown": nil,
 				"durationSeconds": lesson["duration"],
@@ -159,12 +160,15 @@ func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID stri
 			// The outline is visible before enrollment. Never bundle paid lesson
 			// text with it, even if a client decides to hide its reading pane.
 			if accessSource == "admin" || (course["status"] == "published" && (hasAccess || free) && (loggedIn || !hasVideo)) {
+				item["coursewareUrl"] = lesson["courseware_url"]
 				item["contentHtml"] = lesson["content_html"]
 				item["contentMarkdown"] = lesson["content_markdown"]
 			}
 			if canWatch {
-				item["videoUrl"] = lesson["video_url"]
 				item["videoId"] = lesson["video_id"]
+				if loggedIn {
+					item["videoUrl"] = lesson["video_url"]
+				}
 			}
 			items = append(items, item)
 		}

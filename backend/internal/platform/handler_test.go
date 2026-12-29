@@ -83,6 +83,27 @@ func perform(r http.Handler, method, path, body, token string) *httptest.Respons
 	return w
 }
 
+func TestCourseNoteRouteGuards(t *testing.T) {
+	r := testRouter(&fakeSource{})
+	id := "8b1b5d4e-6a7c-4d11-9a1e-0d4c2b6f8a10"
+	token := signUser(t, id)
+	queue := "/api/platform/admin/course-notes"
+	for _, tc := range []struct {
+		method, path, token string
+		status              int
+	}{
+		{"POST", "/api/platform/courses/" + id + "/notes", "", 401},
+		{"GET", queue, "", 401},
+		{"GET", queue, token, 403},
+		{"PATCH", queue + "/" + id, token, 403},
+		{"GET", "/api/platform/courses/" + id + "/notes?status=pending", token, 400},
+	} {
+		if w := perform(r, tc.method, tc.path, "{}", tc.token); w.Code != tc.status {
+			t.Fatalf("%s %s: %d", tc.method, tc.path, w.Code)
+		}
+	}
+}
+
 func TestProgressAndContactRejectAnonymous(t *testing.T) {
 	r := testRouter(&fakeSource{})
 	progress := perform(r, http.MethodPost, "/api/platform/me/progress", `{"lessonId":"8b1b5d4e-6a7c-4d11-9a1e-0d4c2b6f8a10"}`, "")

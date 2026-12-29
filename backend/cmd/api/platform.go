@@ -40,7 +40,7 @@ func registerPlatform(lifetime context.Context, r *gin.Engine, cfg *config.Confi
 		log.Printf("warning: platform postgres unavailable, API disabled: %v", err)
 		return
 	}
-	playback.SetPlatformDB(pg.Pool())
+	playback.SetPlatformDB(pg.Pool(), pg.IsPublishedPreview)
 	const dataSource = "postgres"
 	service := platform.NewService(pg, nil, dataSource)
 	posts, err := gormplus.Use(pg.Pool(), gormplus.Platform)

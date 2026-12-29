@@ -21,13 +21,17 @@ import (
 	"gorm.io/gorm"
 )
 
+// Only the media ticket store uses this value. It can never be a user UUID.
+const PreviewViewer = "guest-preview"
+
 type PlaybackService struct {
-	platformDB *sql.DB
-	cfg        *config.Config
-	videos     *repository.VideoRepository
-	usage      *repository.UsageRepository
-	redis      *redisclient.Client
-	cos        *cosclient.Client
+	platformDB     *sql.DB
+	previewAllowed func(context.Context, string) (bool, error)
+	cfg            *config.Config
+	videos         *repository.VideoRepository
+	usage          *repository.UsageRepository
+	redis          *redisclient.Client
+	cos            *cosclient.Client
 }
 
 func NewPlaybackService(
@@ -46,8 +50,9 @@ func NewPlaybackService(
 	}
 }
 
-func (s *PlaybackService) SetPlatformDB(db *sql.DB) {
+func (s *PlaybackService) SetPlatformDB(db *sql.DB, previewAllowed func(context.Context, string) (bool, error)) {
 	s.platformDB = db
+	s.previewAllowed = previewAllowed
 }
 
 func (s *PlaybackService) playableVideo(ctx context.Context, userID string, videoID uuid.UUID) (*model.Video, error) {
@@ -61,7 +66,18 @@ func (s *PlaybackService) playableVideo(ctx context.Context, userID string, vide
 	if video.Status != model.VideoStatusReady {
 		return nil, ErrVideoNotReady
 	}
-	if s.cfg.PlatformDataSource == "postgres" {
+	if userID == PreviewViewer {
+		if s.previewAllowed == nil {
+			return nil, ErrVideoNotFound
+		}
+		allowed, err := s.previewAllowed(ctx, videoID.String())
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, ErrVideoNotFound
+		}
+	} else if s.cfg.PlatformDataSource == "postgres" {
 		if s.platformDB == nil {
 			return nil, errors.New("course publication database unavailable")
 		}
@@ -90,17 +106,19 @@ func (s *PlaybackService) Play(ctx context.Context, userID string, videoID uuid.
 		return nil, ErrVideoNotReady
 	}
 
-	today := time.Now()
-	watchSeconds, err := s.redis.GetWatchSeconds(ctx, userID, today)
-	if err != nil {
-		return nil, err
+	if userID == PreviewViewer {
+		sessionExpiry = time.Now().Add(time.Hour)
+	} else {
+		watchSeconds, err := s.redis.GetWatchSeconds(ctx, userID, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		if watchSeconds >= config.DailyWatchLimitSeconds {
+			return nil, ErrWatchLimitExceeded
+		}
+		_ = s.redis.RefreshOnline(ctx, userID)
+		_ = s.logAccess(ctx, userID, videoID, "play_start", 0, "")
 	}
-	if watchSeconds >= config.DailyWatchLimitSeconds {
-		return nil, ErrWatchLimitExceeded
-	}
-
-	_ = s.redis.RefreshOnline(ctx, userID)
-	_ = s.logAccess(ctx, userID, videoID, "play_start", 0, "")
 
 	expires := playbackExpiry(time.Now(), time.Duration(s.cfg.TokenExpireSec)*time.Second, sessionExpiry)
 	ticket := uuid.NewString()
@@ -124,7 +142,7 @@ func playbackExpiry(now time.Time, ttl time.Duration, sessionExpiry time.Time) t
 
 // Only the source playlist is shared. Never put personalized URLs in COS or
 // reuse a rewritten playlist between viewers.
-func (s *PlaybackService) playlist(ctx context.Context, video *model.Video, ticket string) (*MediaObject, error) {
+func (s *PlaybackService) playlist(ctx context.Context, video *model.Video) ([]byte, error) {
 	version := fmt.Sprintf("%s:%d", video.ID, video.UpdatedAt.UnixNano())
 	raw, err := s.redis.Playlist(ctx, version)
 	if err != nil {
@@ -140,7 +158,7 @@ func (s *PlaybackService) playlist(ctx context.Context, video *model.Video, tick
 		}
 		_ = s.redis.SavePlaylist(ctx, version, raw)
 	}
-	return ticketPlaylist(raw, ticket)
+	return raw, nil
 }
 
 func ticketPlaylist(raw []byte, ticket string) (*MediaObject, error) {
@@ -167,7 +185,7 @@ type MediaObject struct {
 	RedirectURL string
 }
 
-func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID uuid.UUID, filename, ticket, ip string) (*MediaObject, error) {
+func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID uuid.UUID, filename, ticket, ip string, native bool) (*MediaObject, error) {
 	if err := validateMediaFilename(filename); err != nil {
 		return nil, err
 	}
@@ -176,21 +194,41 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 	if err != nil {
 		return nil, err
 	}
-	if filename == "index.m3u8" {
+	if filename == "index.m3u8" || userID == PreviewViewer {
 		if ticket == "" {
 			return nil, ErrVideoNotFound
 		}
-		return s.playlist(ctx, video, ticket)
+		raw, err := s.playlist(ctx, video)
+		if err != nil {
+			return nil, err
+		}
+		if filename == "index.m3u8" {
+			return ticketPlaylist(raw, ticket)
+		}
+		if !previewAsset(raw, filename) {
+			return nil, ErrVideoNotFound
+		}
 	}
 
-	if strings.HasSuffix(strings.ToLower(filename), ".m4s") {
+	if userID != PreviewViewer && strings.HasSuffix(strings.ToLower(filename), ".m4s") {
 		if err := s.recordSegmentWatch(ctx, userID, videoID, filename, ip); err != nil {
 			return nil, err
 		}
 	}
 
 	expire := time.Duration(s.cfg.TokenExpireSec) * time.Second
+	if userID == PreviewViewer && expire > 2*time.Minute {
+		expire = 2 * time.Minute
+	}
 	cosKey := s.cos.ObjectKey(videoID, filename)
+	// The tiny init file is cheaper to stream here than to redirect to COS.
+	if ticket != "" && (native || strings.HasSuffix(filename, "init.mp4")) {
+		resp, err := s.cos.GetObject(ctx, cosKey)
+		if err != nil {
+			return nil, err
+		}
+		return &MediaObject{Body: resp.Body, ContentType: "video/mp4"}, nil
+	}
 	presigned, err := s.cos.PresignedGetURL(ctx, cosKey, expire)
 	if err != nil {
 		return nil, fmt.Errorf("presign cos url: %w", err)
@@ -204,6 +242,21 @@ func (s *PlaybackService) apiBase() string {
 		return s.cfg.APIBaseURL
 	}
 	return s.cfg.ProxyBaseURL
+}
+
+func previewAsset(raw []byte, filename string) bool {
+	if strings.HasSuffix(filename, "init.mp4") {
+		return bytes.Contains(raw, []byte(`#EXT-X-MAP:URI="`+filename+`"`))
+	}
+	if !strings.HasSuffix(filename, ".m4s") {
+		return false
+	}
+	for _, line := range bytes.Split(raw, []byte{'\n'}) {
+		if string(bytes.TrimSpace(line)) == filename {
+			return true
+		}
+	}
+	return false
 }
 
 func validateMediaFilename(filename string) error {

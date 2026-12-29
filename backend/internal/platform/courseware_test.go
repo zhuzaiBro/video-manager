@@ -69,6 +69,13 @@ func TestInlineHandoutsFollowLessonAccess(t *testing.T) {
 			t.Fatal(e)
 		}
 		x := body["chapters"].([]map[string]any)[0]["lessons"].([]map[string]any)[0]
+		if !who.SignedIn() && x["hasVideo"] == true {
+			trial := l["is_free"] == true && c["status"] == "published"
+			if x["isLocked"] != !trial || (x["accessReason"] == "login") == trial ||
+				(x["videoId"] == l["video_id"]) != trial || x["videoUrl"] != nil || x["coursewareUrl"] != nil {
+				t.Fatal("incorrect guest playback permissions")
+			}
+		}
 		if x["title"] != "lesson" || (want && (x["contentHtml"] != l["content_html"] || x["contentMarkdown"] != l["content_markdown"])) || (!want && (x["contentHtml"] != nil || x["contentMarkdown"] != nil)) {
 			t.Fatalf("incorrect reading permissions, want %v", want)
 		}

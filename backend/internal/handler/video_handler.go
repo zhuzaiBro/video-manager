@@ -102,6 +102,14 @@ func (h *VideoHandler) Detail(c *gin.Context) {
 }
 
 func (h *VideoHandler) Play(c *gin.Context) {
+	h.startVideo(c, middleware.GetUserID(c))
+}
+
+func (h *VideoHandler) Preview(c *gin.Context) {
+	h.startVideo(c, service.PreviewViewer)
+}
+
+func (h *VideoHandler) startVideo(c *gin.Context, userID string) {
 	c.Header("Cache-Control", "private, no-store")
 	id, err := parseVideoID(c.Param("id"))
 	if err != nil {
@@ -109,7 +117,6 @@ func (h *VideoHandler) Play(c *gin.Context) {
 		return
 	}
 
-	userID := middleware.GetUserID(c)
 	result, err := h.playback.Play(c.Request.Context(), userID, id, c.GetTime(middleware.ContextExpiryKey))
 	if err != nil {
 		writePlaybackError(c, err)
@@ -128,7 +135,9 @@ func (h *VideoHandler) Media(c *gin.Context) {
 
 	filename := strings.TrimPrefix(c.Param("filepath"), "/")
 	userID := middleware.GetUserID(c)
-	obj, err := h.playback.ServeMedia(c.Request.Context(), userID, id, filename, c.Query("ticket"), c.ClientIP())
+	// Older native players reject a cross-origin redirect from an API-hosted playlist.
+	native := c.GetHeader("Sec-Fetch-Mode") == "no-cors" && c.GetHeader("Sec-Fetch-Dest") == "video"
+	obj, err := h.playback.ServeMedia(c.Request.Context(), userID, id, filename, c.Query("ticket"), c.ClientIP(), native)
 	if err != nil {
 		writePlaybackError(c, err)
 		return

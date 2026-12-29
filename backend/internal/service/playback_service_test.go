@@ -12,6 +12,14 @@ import (
 func TestPlaylistPerViewer(t *testing.T) {
 	const raw = "#EXTM3U\n#EXT-X-MAP:URI=\"v123_init.mp4\"\n#EXTINF:6,\nv123_index0.m4s\n#EXT-X-ENDLIST\n"
 	source := []byte(raw)
+	if !previewAsset(source, "v123_init.mp4") || !previewAsset(source, "v123_index0.m4s") {
+		t.Fatal("trial manifest assets must be playable")
+	}
+	for _, file := range []string{"init.mp4", "index0.m4s", "v123_index1.m4s", "source.mp4", "_play.m3u8"} {
+		if previewAsset(source, file) {
+			t.Fatalf("outside the trial manifest: %s", file)
+		}
+	}
 	for range 2 {
 		ticket := uuid.NewString()
 		obj, err := ticketPlaylist(source, ticket)
