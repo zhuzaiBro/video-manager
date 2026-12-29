@@ -145,8 +145,8 @@ func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID stri
 				"description":     lesson["description"],
 				"coursewareName":  lesson["courseware_name"],
 				"coursewareUrl":   lesson["courseware_url"],
-				"contentHtml":     lesson["content_html"],
-				"contentMarkdown": lesson["content_markdown"],
+				"contentHtml":     nil,
+				"contentMarkdown": nil,
 				"durationSeconds": lesson["duration"],
 				"isFree":          free,
 				"hasVideo":        hasVideo,
@@ -155,6 +155,12 @@ func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID stri
 				"videoUrl":        nil,
 				"videoId":         nil,
 				"sortOrder":       lesson["sort_order"],
+			}
+			// The outline is visible before enrollment. Never bundle paid lesson
+			// text with it, even if a client decides to hide its reading pane.
+			if accessSource == "admin" || (course["status"] == "published" && (hasAccess || free) && (loggedIn || !hasVideo)) {
+				item["contentHtml"] = lesson["content_html"]
+				item["contentMarkdown"] = lesson["content_markdown"]
 			}
 			if canWatch {
 				item["videoUrl"] = lesson["video_url"]

@@ -49,3 +49,55 @@ func TestCoursewareAccess(t *testing.T) {
 	l["courseware_url"] = "https://example.org/other"
 	check(user, lesson, false)
 }
+
+func TestInlineHandoutsFollowLessonAccess(t *testing.T) {
+	const course = "11111111-1111-4111-8111-111111111111"
+	const chapter = "22222222-2222-4222-8222-222222222222"
+	const lesson = "33333333-3333-4333-8333-333333333333"
+	c := map[string]any{"id": course, "status": "published", "is_free": false}
+	l := map[string]any{"id": lesson, "chapter_id": chapter, "title": "lesson", "video_id": "video", "content_html": "<p>private</p>", "content_markdown": "private"}
+	p := map[string]any{"is_admin": false}
+	src := &fakeSource{tables: map[string][]map[string]any{
+		"courses": {c}, "chapters": {{"id": chapter, "course_id": course}}, "lessons": {l}, "user_profiles": {p},
+	}}
+	svc := NewService(src, nil, "postgres")
+	user := Caller{UserID: "44444444-4444-4444-8444-444444444444", Token: "test"}
+	check := func(who Caller, want bool) {
+		t.Helper()
+		body, e := svc.CourseDetail(context.Background(), who, course)
+		if e != nil {
+			t.Fatal(e)
+		}
+		x := body["chapters"].([]map[string]any)[0]["lessons"].([]map[string]any)[0]
+		if x["title"] != "lesson" || (want && (x["contentHtml"] != l["content_html"] || x["contentMarkdown"] != l["content_markdown"])) || (!want && (x["contentHtml"] != nil || x["contentMarkdown"] != nil)) {
+			t.Fatalf("incorrect reading permissions, want %v", want)
+		}
+		if k, err := svc.coursewareKey(context.Background(), who, course, lesson); err == nil || k != "" {
+			t.Fatal("inline lesson cannot sign a PDF URL")
+		}
+	}
+	w := perform(testRouter(src), "GET", "/api/platform/courses/"+course, "", "")
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatal("course must not be cached")
+	}
+	check(Caller{}, false)
+	check(user, false)
+	l["is_free"] = true
+	check(user, true)
+	check(Caller{}, false)
+	l["is_free"] = false
+	src.tables["course_enrollments"] = []map[string]any{{"id": course, "status": "active"}}
+	check(user, true)
+	c["status"] = "draft"
+	check(user, false)
+	p["is_admin"] = true
+	check(user, true)
+	c["status"] = "published"
+	p["is_admin"] = false
+	delete(src.tables, "course_enrollments")
+	l["video_id"] = ""
+	check(Caller{}, false)
+	check(user, false)
+	l["is_free"] = true
+	check(Caller{}, true)
+}

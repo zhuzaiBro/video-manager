@@ -190,6 +190,8 @@ func (h *Handler) listCourses(c *gin.Context, caller Caller) {
 }
 
 func (h *Handler) courseDetail(c *gin.Context, caller Caller) {
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("Vary", "Authorization, Origin")
 	row, err := h.service.CourseDetail(c.Request.Context(), caller, c.Param("id"))
 	writeResult(c, row, err)
 }
