@@ -84,6 +84,7 @@ func registerPlatform(lifetime context.Context, r *gin.Engine, cfg *config.Confi
 	}
 	handler := platform.NewHandler(service, validator)
 	handler.SetBlob(blob)
+	handler.SetCourseCoverStorage(cfg)
 	handler.Register(r)
 	log.Printf("platform API enabled, data_source=%s", dataSource)
 }

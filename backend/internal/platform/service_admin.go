@@ -26,11 +26,14 @@ func (s *Service) CreateCourse(ctx context.Context, caller Caller, input map[str
 		"title": title, "description": nullable(stringField(input, "description")),
 		"sort_order": total, "created_by": caller.UserID, "status": "draft",
 	}
+	if _, ok := input["coverImageUrl"]; ok {
+		values["cover_image_url"] = nullable(stringField(input, "coverImageUrl"))
+	}
 	if err := applyCourseTopics(input, values); err != nil {
 		return nil, err
 	}
 	result, err := s.source.Write(ctx, caller, http.MethodPost, Query{
-		Table: "courses", Select: "id,title,description,category,tags,sort_order,status,created_at",
+		Table: "courses", Select: "id,title,description,category,tags,cover_image_url,sort_order,status,created_at",
 	}, values)
 	if err != nil {
 		return nil, err

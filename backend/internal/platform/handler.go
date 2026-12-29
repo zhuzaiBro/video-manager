@@ -22,6 +22,7 @@ type Handler struct {
 	service   *Service
 	validator *auth.Validator
 	blob      BlobStore
+	covers    *coverStorage
 }
 
 func NewHandler(service *Service, validator *auth.Validator) *Handler {
@@ -31,6 +32,7 @@ func NewHandler(service *Service, validator *auth.Validator) *Handler {
 func (h *Handler) SetBlob(blob BlobStore) { h.blob = blob }
 
 func (h *Handler) Register(r gin.IRoutes) {
+	h.registerCourseCovers(r)
 	r.POST("/api/platform/uploads", h.required(h.upload))
 	r.GET("/api/platform/health", h.health)
 	r.GET("/api/platform/posts", h.optional(h.listPosts))

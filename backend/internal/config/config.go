@@ -46,6 +46,10 @@ type Config struct {
 	COSRegion       string
 	COSCustomDomain string // COS 控制台绑定的自定义域名，如 https://workspace.zood.work
 
+	// Independent settings for course covers. Video and handout storage stay on COS_*.
+	CourseCoverStorageDir    string
+	CourseCoverPublicBaseURL string
+
 	// API 对外地址（play/m3u8 入口，可与 COS 域名不同）
 	APIBaseURL string
 	// 兼容旧配置
@@ -99,6 +103,9 @@ func Load() *Config {
 		COSBucket:       getEnv("COS_BUCKET", ""),
 		COSRegion:       getEnv("COS_REGION", "ap-guangzhou"),
 		COSCustomDomain: getEnv("COS_CUSTOM_DOMAIN", ""),
+
+		CourseCoverStorageDir:    getEnv("COURSE_COVER_STORAGE_DIR", "./data/course-cover-storage"),
+		CourseCoverPublicBaseURL: getEnv("COURSE_COVER_PUBLIC_BASE_URL", "https://video-api.zood.work"),
 
 		APIBaseURL:   getEnv("API_BASE_URL", getEnv("PROXY_BASE_URL", "http://localhost:7778")),
 		ProxyBaseURL: getEnv("PROXY_BASE_URL", "http://localhost:7778"),
