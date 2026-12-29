@@ -230,9 +230,9 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 	}
 
 	cosKey := s.cos.ObjectKey(videoID, filename)
-	// Public previews need no ticket or signed redirect. Keep the mixed
-	// private bucket inaccessible and only stream files from this playlist.
-	if userID == PreviewViewer || (ticket != "" && (native || strings.HasSuffix(filename, "init.mp4"))) {
+	// Only proxy tiny init files and older native players that cannot follow
+	// cross-origin redirects. Full segments use the storage delivery network.
+	if (userID == PreviewViewer || ticket != "") && (native || strings.HasSuffix(filename, "init.mp4")) {
 		resp, err := s.cos.GetObject(ctx, cosKey)
 		if err != nil {
 			return nil, err
@@ -240,6 +240,11 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 		return &MediaObject{Body: resp.Body, ContentType: "video/mp4", Length: resp.ContentLength}, nil
 	}
 	expire := time.Duration(s.cfg.TokenExpireSec) * time.Second
+	if userID == PreviewViewer {
+		// The stable public URL never expires. A redirect only delegates this
+		// single object read to the private bucket and needs no viewer token.
+		expire = 2 * time.Minute
+	}
 	presigned, err := s.cos.PresignedGetURL(ctx, cosKey, expire)
 	if err != nil {
 		return nil, fmt.Errorf("presign cos url: %w", err)
