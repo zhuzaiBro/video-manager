@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/zood/video-manager/internal/auth"
@@ -14,6 +15,7 @@ import (
 type BlobStore interface {
 	PutObject(ctx context.Context, key string, body []byte, contentType string) error
 	PublicObjectURL(key string) string
+	PresignedGetURL(ctx context.Context, key string, expire time.Duration) (string, error)
 }
 
 type Handler struct {
@@ -44,6 +46,7 @@ func (h *Handler) Register(r gin.IRoutes) {
 	r.PATCH("/api/platform/me/profile", h.required(h.updateProfile))
 	r.GET("/api/platform/courses", h.optional(h.listCourses))
 	r.GET("/api/platform/courses/:id", h.optional(h.courseDetail))
+	r.GET("/api/platform/courses/:id/courseware/:lessonId", h.required(h.courseware))
 	r.PATCH("/api/platform/courses/:id", h.required(h.updateCourse))
 	r.GET("/api/platform/jobs", h.optional(h.listJobs))
 	r.GET("/api/platform/jobs/:id", h.optional(h.getJob))
