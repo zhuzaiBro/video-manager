@@ -12,6 +12,12 @@ import (
 func TestPlaylistPerViewer(t *testing.T) {
 	const raw = "#EXTM3U\n#EXT-X-MAP:URI=\"v123_init.mp4\"\n#EXTINF:6,\nv123_index0.m4s\n#EXT-X-ENDLIST\n"
 	source := []byte(raw)
+	public := playlistObject(source)
+	manifest, err := io.ReadAll(public.Body)
+	public.Body.Close()
+	if err != nil || string(manifest) != raw || public.RedirectURL != "" || public.Length != int64(len(raw)) {
+		t.Fatal("public preview should retain plain relative URLs")
+	}
 	if !previewAsset(source, "v123_init.mp4") || !previewAsset(source, "v123_index0.m4s") {
 		t.Fatal("trial manifest assets must be playable")
 	}

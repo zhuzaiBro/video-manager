@@ -87,6 +87,7 @@ func main() {
 			videos.GET("/:id", videoHandler.Detail)
 			videos.GET("/:id/play", authMiddleware.RequireAuthFromQuery(), videoHandler.Play)
 			videos.GET("/:id/preview", videoHandler.Preview)
+			videos.GET("/:id/preview/:filepath", videoHandler.PreviewMedia)
 			videos.GET("/:id/media/*filepath", authMiddleware.RequireMediaAuth(redis.PlaybackUser), videoHandler.Media)
 
 			authGroup := videos.Group("", authMiddleware.RequireAuth())

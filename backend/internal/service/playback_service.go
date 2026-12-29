@@ -21,7 +21,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// Only the media ticket store uses this value. It can never be a user UUID.
+// The public route sets this marker internally. Older guest tickets may
+// still resolve to it until they expire.
 const PreviewViewer = "guest-preview"
 
 type PlaybackService struct {
@@ -94,7 +95,7 @@ func (s *PlaybackService) playableVideo(ctx context.Context, userID string, vide
 
 type PlayResult struct {
 	PlayURL  string `json:"playUrl"`
-	ExpireAt int64  `json:"expireAt"`
+	ExpireAt int64  `json:"expireAt,omitempty"`
 }
 
 func (s *PlaybackService) Play(ctx context.Context, userID string, videoID uuid.UUID, sessionExpiry time.Time) (*PlayResult, error) {
@@ -107,18 +108,20 @@ func (s *PlaybackService) Play(ctx context.Context, userID string, videoID uuid.
 	}
 
 	if userID == PreviewViewer {
-		sessionExpiry = time.Now().Add(time.Hour)
-	} else {
-		watchSeconds, err := s.redis.GetWatchSeconds(ctx, userID, time.Now())
-		if err != nil {
-			return nil, err
-		}
-		if watchSeconds >= config.DailyWatchLimitSeconds {
-			return nil, ErrWatchLimitExceeded
-		}
-		_ = s.redis.RefreshOnline(ctx, userID)
-		_ = s.logAccess(ctx, userID, videoID, "play_start", 0, "")
+		// Compatibility for clients that still ask for the playback URL.
+		return &PlayResult{PlayURL: fmt.Sprintf("%s/api/videos/%s/preview/index.m3u8",
+			strings.TrimRight(s.apiBase(), "/"), videoID)}, nil
 	}
+
+	watchSeconds, err := s.redis.GetWatchSeconds(ctx, userID, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	if watchSeconds >= config.DailyWatchLimitSeconds {
+		return nil, ErrWatchLimitExceeded
+	}
+	_ = s.redis.RefreshOnline(ctx, userID)
+	_ = s.logAccess(ctx, userID, videoID, "play_start", 0, "")
 
 	expires := playbackExpiry(time.Now(), time.Duration(s.cfg.TokenExpireSec)*time.Second, sessionExpiry)
 	ticket := uuid.NewString()
@@ -173,15 +176,21 @@ func ticketPlaylist(raw []byte, ticket string) (*MediaObject, error) {
 	if err != nil {
 		return nil, err
 	}
+	return playlistObject(data), nil
+}
+
+func playlistObject(data []byte) *MediaObject {
 	return &MediaObject{
 		Body:        io.NopCloser(bytes.NewReader(data)),
 		ContentType: "application/vnd.apple.mpegurl",
-	}, nil
+		Length:      int64(len(data)),
+	}
 }
 
 type MediaObject struct {
 	Body        io.ReadCloser
 	ContentType string
+	Length      int64
 	RedirectURL string
 }
 
@@ -195,7 +204,7 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 		return nil, err
 	}
 	if filename == "index.m3u8" || userID == PreviewViewer {
-		if ticket == "" {
+		if ticket == "" && userID != PreviewViewer {
 			return nil, ErrVideoNotFound
 		}
 		raw, err := s.playlist(ctx, video)
@@ -203,6 +212,10 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 			return nil, err
 		}
 		if filename == "index.m3u8" {
+			if ticket == "" {
+				// The original HLS paths are relative to this public preview.
+				return playlistObject(raw), nil
+			}
 			return ticketPlaylist(raw, ticket)
 		}
 		if !previewAsset(raw, filename) {
@@ -216,19 +229,17 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 		}
 	}
 
-	expire := time.Duration(s.cfg.TokenExpireSec) * time.Second
-	if userID == PreviewViewer && expire > 2*time.Minute {
-		expire = 2 * time.Minute
-	}
 	cosKey := s.cos.ObjectKey(videoID, filename)
-	// The tiny init file is cheaper to stream here than to redirect to COS.
-	if ticket != "" && (native || strings.HasSuffix(filename, "init.mp4")) {
+	// Public previews need no ticket or signed redirect. Keep the mixed
+	// private bucket inaccessible and only stream files from this playlist.
+	if userID == PreviewViewer || (ticket != "" && (native || strings.HasSuffix(filename, "init.mp4"))) {
 		resp, err := s.cos.GetObject(ctx, cosKey)
 		if err != nil {
 			return nil, err
 		}
-		return &MediaObject{Body: resp.Body, ContentType: "video/mp4"}, nil
+		return &MediaObject{Body: resp.Body, ContentType: "video/mp4", Length: resp.ContentLength}, nil
 	}
+	expire := time.Duration(s.cfg.TokenExpireSec) * time.Second
 	presigned, err := s.cos.PresignedGetURL(ctx, cosKey, expire)
 	if err != nil {
 		return nil, fmt.Errorf("presign cos url: %w", err)
