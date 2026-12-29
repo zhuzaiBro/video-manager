@@ -39,6 +39,10 @@ func (s *Service) ListCourses(ctx context.Context, caller Caller, status string,
 }
 
 func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID string) (map[string]any, error) {
+	return s.courseDetail(ctx, caller, courseID, false)
+}
+
+func (s *Service) courseDetail(ctx context.Context, caller Caller, courseID string, player bool) (map[string]any, error) {
 	if !IsUUID(courseID) {
 		return nil, invalid("课程标识不合法")
 	}
@@ -111,9 +115,15 @@ func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID stri
 	}
 	lessons := Result{}
 	if len(chapterIDs) > 0 {
+		// The player renders Markdown and requests a fresh media ticket. Avoid
+		// loading the second, HTML copy of every lesson or any raw video URL.
+		fields := "id,chapter_id,title,description,courseware_name,courseware_url,content_markdown,video_id,duration,is_free,sort_order"
+		if !player {
+			fields += ",content_html,video_url"
+		}
 		lessons, err = s.many(ctx, caller, Query{
 			Table:   "lessons",
-			Select:  "id,chapter_id,title,description,courseware_name,courseware_url,content_html,content_markdown,video_id,video_url,duration,is_free,sort_order",
+			Select:  fields,
 			Filters: []Filter{{Column: "chapter_id", Op: "in", Values: chapterIDs}},
 			Orders:  []Order{{Column: "sort_order"}},
 			Limit:   200,
@@ -132,12 +142,15 @@ func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID stri
 			free := truthy(lesson["is_free"])
 			videoID := strings.TrimSpace(stringField(lesson, "video_id"))
 			hasVideo := videoID != ""
-			preview := free && course["status"] == "published"
-			canWatch := hasVideo && (preview || (loggedIn && (hasAccess || free)))
+			hasDocument := stringField(lesson, "content_markdown") != "" || stringField(lesson, "courseware_url") != ""
+			published := course["status"] == "published"
+			canRead := accessSource == "admin" || (published && (hasAccess || free) && (loggedIn || !hasVideo))
+			canWatch := hasVideo && (canRead || (published && free))
+			locked := (hasVideo && !canWatch) || (!hasVideo && hasDocument && !canRead)
 			var reason any
-			if hasVideo && !canWatch && !loggedIn {
+			if locked && !loggedIn {
 				reason = "login"
-			} else if hasVideo && !canWatch {
+			} else if locked {
 				reason = "purchase"
 			}
 			item := map[string]any{
@@ -151,7 +164,8 @@ func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID stri
 				"durationSeconds": lesson["duration"],
 				"isFree":          free,
 				"hasVideo":        hasVideo,
-				"isLocked":        hasVideo && !canWatch,
+				"hasDocument":     hasDocument,
+				"isLocked":        locked,
 				"accessReason":    reason,
 				"videoUrl":        nil,
 				"videoId":         nil,
@@ -159,7 +173,7 @@ func (s *Service) CourseDetail(ctx context.Context, caller Caller, courseID stri
 			}
 			// The outline is visible before enrollment. Never bundle paid lesson
 			// text with it, even if a client decides to hide its reading pane.
-			if accessSource == "admin" || (course["status"] == "published" && (hasAccess || free) && (loggedIn || !hasVideo)) {
+			if canRead {
 				item["coursewareUrl"] = lesson["courseware_url"]
 				item["contentHtml"] = lesson["content_html"]
 				item["contentMarkdown"] = lesson["content_markdown"]

@@ -69,6 +69,9 @@ func TestInlineHandoutsFollowLessonAccess(t *testing.T) {
 			t.Fatal(e)
 		}
 		x := body["chapters"].([]map[string]any)[0]["lessons"].([]map[string]any)[0]
+		if x["hasVideo"] == false && (x["hasDocument"] != true || x["isLocked"] != !want) {
+			t.Fatal("incorrect document-only access")
+		}
 		if !who.SignedIn() && x["hasVideo"] == true {
 			trial := l["is_free"] == true && c["status"] == "published"
 			if x["isLocked"] != !trial || (x["accessReason"] == "login") == trial ||
