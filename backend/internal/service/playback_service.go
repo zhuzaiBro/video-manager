@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"path"
 	"strings"
 	"time"
 
@@ -82,7 +81,7 @@ type PlayResult struct {
 	ExpireAt int64  `json:"expireAt"`
 }
 
-func (s *PlaybackService) Play(ctx context.Context, userID string, videoID uuid.UUID, accessToken string) (*PlayResult, error) {
+func (s *PlaybackService) Play(ctx context.Context, userID string, videoID uuid.UUID, sessionExpiry time.Time) (*PlayResult, error) {
 	video, err := s.playableVideo(ctx, userID, videoID)
 	if err != nil {
 		return nil, err
@@ -103,46 +102,63 @@ func (s *PlaybackService) Play(ctx context.Context, userID string, videoID uuid.
 	_ = s.redis.RefreshOnline(ctx, userID)
 	_ = s.logAccess(ctx, userID, videoID, "play_start", 0, "")
 
-	expire := time.Duration(s.cfg.TokenExpireSec) * time.Second
-	expireAt := time.Now().Add(expire).Unix()
-
-	playURL, err := s.buildCOSPlayURL(ctx, videoID, accessToken, expire)
-	if err != nil {
+	expires := playbackExpiry(time.Now(), time.Duration(s.cfg.TokenExpireSec)*time.Second, sessionExpiry)
+	ticket := uuid.NewString()
+	if err := s.redis.SavePlaybackTicket(ctx, videoID.String(), ticket, userID, time.Until(expires)); err != nil {
 		return nil, err
 	}
-
 	return &PlayResult{
-		PlayURL:  playURL,
-		ExpireAt: expireAt,
+		PlayURL: fmt.Sprintf("%s/api/videos/%s/media/index.m3u8?ticket=%s",
+			strings.TrimRight(s.apiBase(), "/"), videoID, ticket),
+		ExpireAt: expires.Unix(),
 	}, nil
 }
 
-// buildCOSPlayURL 拉取原始 m3u8，改写切片为「API 统计 + COS 预签名」地址，上传 _play.m3u8 后返回其预签名 URL。
-func (s *PlaybackService) buildCOSPlayURL(ctx context.Context, videoID uuid.UUID, accessToken string, expire time.Duration) (string, error) {
-	if s.cfg.COSCustomDomain == "" {
-		return s.apiMediaURL(videoID, "index.m3u8", accessToken), nil
+func playbackExpiry(now time.Time, ttl time.Duration, sessionExpiry time.Time) time.Time {
+	expires := now.Add(ttl)
+	if !sessionExpiry.IsZero() && sessionExpiry.Before(expires) {
+		return sessionExpiry
 	}
+	return expires
+}
 
-	sourceKey := path.Join("videos", videoID.String(), "index.m3u8")
-	resp, err := s.cos.GetObject(ctx, sourceKey)
+// Only the source playlist is shared. Never put personalized URLs in COS or
+// reuse a rewritten playlist between viewers.
+func (s *PlaybackService) playlist(ctx context.Context, video *model.Video, ticket string) (*MediaObject, error) {
+	version := fmt.Sprintf("%s:%d", video.ID, video.UpdatedAt.UnixNano())
+	raw, err := s.redis.Playlist(ctx, version)
 	if err != nil {
-		return "", fmt.Errorf("get m3u8 from cos: %w", err)
+		resp, err := s.cos.GetObject(ctx, s.cos.ObjectKey(video.ID, "index.m3u8"))
+		if err != nil {
+			return nil, fmt.Errorf("read video playlist: %w", err)
+		}
+		defer resp.Body.Close()
+		const maxBytes = 2 << 20
+		raw, err = io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+		if err != nil || len(raw) > maxBytes || !bytes.HasPrefix(raw, []byte("#EXTM3U")) {
+			return nil, errors.New("invalid video playlist")
+		}
+		_ = s.redis.SavePlaylist(ctx, version, raw)
 	}
-	defer resp.Body.Close()
+	return ticketPlaylist(raw, ticket)
+}
 
-	rewritten, err := rewriteM3U8(resp.Body, func(name string) string {
-		return s.trackURL(videoID, name, accessToken)
+func ticketPlaylist(raw []byte, ticket string) (*MediaObject, error) {
+	if uuid.Validate(ticket) != nil {
+		return nil, ErrVideoNotFound
+	}
+	// Relative paths stay on the same video route. Both init and media
+	// requests still go through playableVideo and the segment metering path.
+	data, err := rewriteM3U8(bytes.NewReader(raw), func(name string) string {
+		return url.PathEscape(name) + "?ticket=" + url.QueryEscape(ticket)
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-
-	playKey := s.cos.PlayListKey(videoID)
-	if err := s.cos.PutObject(ctx, playKey, rewritten, "application/vnd.apple.mpegurl"); err != nil {
-		return "", fmt.Errorf("upload play m3u8: %w", err)
-	}
-
-	return s.cos.PresignedGetURL(ctx, playKey, expire)
+	return &MediaObject{
+		Body:        io.NopCloser(bytes.NewReader(data)),
+		ContentType: "application/vnd.apple.mpegurl",
+	}, nil
 }
 
 type MediaObject struct {
@@ -151,13 +167,20 @@ type MediaObject struct {
 	RedirectURL string
 }
 
-func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID uuid.UUID, filename, accessToken, ip string) (*MediaObject, error) {
+func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID uuid.UUID, filename, ticket, ip string) (*MediaObject, error) {
 	if err := validateMediaFilename(filename); err != nil {
 		return nil, err
 	}
 
-	if _, err := s.playableVideo(ctx, userID, videoID); err != nil {
+	video, err := s.playableVideo(ctx, userID, videoID)
+	if err != nil {
 		return nil, err
+	}
+	if filename == "index.m3u8" {
+		if ticket == "" {
+			return nil, ErrVideoNotFound
+		}
+		return s.playlist(ctx, video, ticket)
 	}
 
 	if strings.HasSuffix(strings.ToLower(filename), ".m4s") {
@@ -167,27 +190,13 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 	}
 
 	expire := time.Duration(s.cfg.TokenExpireSec) * time.Second
-	cosKey := path.Join("videos", videoID.String(), filename)
+	cosKey := s.cos.ObjectKey(videoID, filename)
 	presigned, err := s.cos.PresignedGetURL(ctx, cosKey, expire)
 	if err != nil {
 		return nil, fmt.Errorf("presign cos url: %w", err)
 	}
 
 	return &MediaObject{RedirectURL: presigned}, nil
-}
-
-// trackURL：切片先走 API（统计观看）再 302 到 COS 预签名地址。
-func (s *PlaybackService) trackURL(videoID uuid.UUID, filename, token string) string {
-	return s.apiMediaURL(videoID, filename, token)
-}
-
-func (s *PlaybackService) apiMediaURL(videoID uuid.UUID, filename, token string) string {
-	return fmt.Sprintf("%s/api/videos/%s/media/%s?token=%s",
-		strings.TrimRight(s.apiBase(), "/"),
-		videoID,
-		filename,
-		url.QueryEscape(token),
-	)
 }
 
 func (s *PlaybackService) apiBase() string {
@@ -198,8 +207,9 @@ func (s *PlaybackService) apiBase() string {
 }
 
 func validateMediaFilename(filename string) error {
-	if filename == "" || strings.Contains(filename, "..") || strings.Contains(filename, "/") {
-		return fmt.Errorf("invalid media filename")
+	if filename == "" || strings.Contains(filename, "..") || strings.ContainsAny(filename, "/\\") ||
+		(filename != "index.m3u8" && strings.HasSuffix(strings.ToLower(filename), ".m3u8")) {
+		return ErrVideoNotFound
 	}
 	return nil
 }

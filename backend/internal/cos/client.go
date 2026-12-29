@@ -147,10 +147,6 @@ func (c *Client) Prefix(videoID uuid.UUID) string {
 	return fmt.Sprintf("videos/%s", videoID)
 }
 
-func (c *Client) PlayListKey(videoID uuid.UUID) string {
-	return fmt.Sprintf("videos/%s/_play.m3u8", videoID)
-}
-
 func contentTypeForFile(path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".m3u8":

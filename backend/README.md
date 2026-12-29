@@ -56,28 +56,22 @@ go run ./cmd/video-worker
 | POST | `/api/admin/videos/upload/{uploadId}/complete` | 无 | 合并分片并触发转码 |
 | GET | `/api/videos` | 无 | 视频列表 |
 | GET | `/api/videos/{id}` | 无 | 视频详情 |
-| GET | `/api/videos/{id}/play` | 需要 | 获取 CDN 签名播放地址 |
+| GET | `/api/videos/{id}/play` | 需要 | 获取仅限当前视频的临时 HLS 地址 |
 | POST | `/api/videos/{id}/segments` | 需要 | 上报切片观看（+6秒配额） |
 
 ### 认证
 
-开发环境可通过以下方式传递用户 ID：
+播放授权接受 Supabase 或腾讯登录令牌。播放器直接使用返回的 playUrl，请勿共享或持久化该地址。视频服务会在请求媒体分片时核对权限并记录观看用量，客户端无需重复上报同一分片。
 
 ```http
-X-User-ID: 1001
-```
-
-或
-
-```http
-Authorization: Bearer 1001
+Authorization: Bearer <access_token>
 ```
 
 ### 播放授权响应
 
 ```json
 {
-  "playUrl": "https://cdn.xxx.com/videos/1001/index.m3u8?sign=xxxxx&t=1711111111",
+  "playUrl": "https://api.example.com/api/videos/1001/media/index.m3u8?ticket=example",
   "expireAt": 1711111111
 }
 ```

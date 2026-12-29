@@ -102,6 +102,7 @@ func (h *VideoHandler) Detail(c *gin.Context) {
 }
 
 func (h *VideoHandler) Play(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 	id, err := parseVideoID(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"code": "INVALID_ID", "message": "invalid video id"})
@@ -109,8 +110,7 @@ func (h *VideoHandler) Play(c *gin.Context) {
 	}
 
 	userID := middleware.GetUserID(c)
-	token := auth.ExtractToken(c)
-	result, err := h.playback.Play(c.Request.Context(), userID, id, token)
+	result, err := h.playback.Play(c.Request.Context(), userID, id, c.GetTime(middleware.ContextExpiryKey))
 	if err != nil {
 		writePlaybackError(c, err)
 		return
@@ -128,9 +128,7 @@ func (h *VideoHandler) Media(c *gin.Context) {
 
 	filename := strings.TrimPrefix(c.Param("filepath"), "/")
 	userID := middleware.GetUserID(c)
-	token := auth.ExtractToken(c)
-
-	obj, err := h.playback.ServeMedia(c.Request.Context(), userID, id, filename, token, c.ClientIP())
+	obj, err := h.playback.ServeMedia(c.Request.Context(), userID, id, filename, c.Query("ticket"), c.ClientIP())
 	if err != nil {
 		writePlaybackError(c, err)
 		return

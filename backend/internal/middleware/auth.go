@@ -1,14 +1,17 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/zood/video-manager/internal/auth"
 )
 
 const ContextUserIDKey = "userId"
+const ContextExpiryKey = "authExpiry"
 
 type AuthMiddleware struct {
 	validator *auth.Validator
@@ -25,6 +28,27 @@ func (m *AuthMiddleware) RequireAuth() gin.HandlerFunc {
 // RequireAuthFromQuery play 接口：token 通过 ?token= 传递，也兼容 Authorization 头。
 func (m *AuthMiddleware) RequireAuthFromQuery() gin.HandlerFunc {
 	return m.requireAuth(true)
+}
+
+func (m *AuthMiddleware) RequireMediaAuth(lookup func(context.Context, string, string) (string, error)) gin.HandlerFunc {
+	legacy := m.RequireAuthFromQuery()
+	return func(c *gin.Context) {
+		ticket := c.Query("ticket")
+		if ticket == "" {
+			legacy(c) // Playlists already in use before the upgrade.
+			return
+		}
+		videoID := c.Param("id")
+		if uuid.Validate(videoID) == nil && uuid.Validate(ticket) == nil {
+			userID, err := lookup(c.Request.Context(), videoID, ticket)
+			if err == nil && userID != "" {
+				c.Set(ContextUserIDKey, userID)
+				c.Next()
+				return
+			}
+		}
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": "UNAUTHORIZED", "message": "Invalid or expired playback ticket"})
+	}
 }
 
 func (m *AuthMiddleware) requireAuth(queryPreferred bool) gin.HandlerFunc {
@@ -58,6 +82,9 @@ func (m *AuthMiddleware) requireAuth(queryPreferred bool) gin.HandlerFunc {
 		}
 
 		c.Set(ContextUserIDKey, result.UserID)
+		if result.ExpiresAt != nil {
+			c.Set(ContextExpiryKey, result.ExpiresAt.Time)
+		}
 		c.Next()
 	}
 }

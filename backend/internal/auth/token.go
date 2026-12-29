@@ -33,8 +33,9 @@ type TencentClaims struct {
 }
 
 type ResolveResult struct {
-	UserID string
-	Source string // tencent | supabase
+	UserID    string
+	Source    string // tencent | supabase
+	ExpiresAt *jwt.NumericDate
 }
 
 type Validator struct {
@@ -79,10 +80,10 @@ func (v *Validator) ResolveUser(tokenString string) (*ResolveResult, error) {
 	}
 
 	if claims, err := v.ParseTencentToken(tokenString); err == nil {
-		return &ResolveResult{UserID: claims.Subject, Source: "tencent"}, nil
+		return &ResolveResult{UserID: claims.Subject, Source: "tencent", ExpiresAt: claims.ExpiresAt}, nil
 	}
 	if claims, err := v.ParseSupabaseToken(tokenString); err == nil {
-		return &ResolveResult{UserID: claims.Subject, Source: "supabase"}, nil
+		return &ResolveResult{UserID: claims.Subject, Source: "supabase", ExpiresAt: claims.ExpiresAt}, nil
 	}
 
 	return nil, ErrInvalidToken

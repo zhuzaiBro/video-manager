@@ -331,17 +331,21 @@ paths:
       tags: [playback]
       summary: 获取播放地址
       description: |
-        校验用户身份、视频状态与每日观看配额，返回 CDN 签名 m3u8 地址。
+        校验用户身份、视频状态与每日观看配额，返回仅适用于该视频的临时 HLS 地址。
 
-        Token 通过 URL query 传递：`?token={tencentToken}`
+        使用 Authorization 请求头。旧版客户端仍可使用 token 查询参数。
 
         每日观看上限：28800 秒（8 小时）。
       operationId: playVideo
+      security:
+        - TencentBearer: []
+        - SupabaseBearer: []
       parameters:
         - $ref: "#/components/parameters/VideoId"
         - name: token
           in: query
-          required: true
+          required: false
+          deprecated: true
           description: tencentToken 或 supabase access_token
           schema:
             type: string
@@ -353,7 +357,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/PlayResponse"
               example:
-                playUrl: https://cdn.example.com/videos/1001/index.m3u8?sign=abc123&t=1711111111
+                playUrl: https://api.example.com/api/videos/1001/media/index.m3u8?ticket=example
                 expireAt: 1711111111
         "400":
           $ref: "#/components/responses/InvalidId"

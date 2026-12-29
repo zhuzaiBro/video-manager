@@ -122,7 +122,17 @@ func (s *Source) insert(ctx context.Context, caller platform.Caller, query platf
 		args = append(args, normalize(value))
 		holders = append(holders, "$"+strconv.Itoa(len(args)))
 	}
-	text := "INSERT INTO " + query.Table + " (" + strings.Join(columns, ", ") + ") VALUES (" + strings.Join(holders, ", ") + ") RETURNING " + returning(query)
+	text := "INSERT INTO " + query.Table + " (" + strings.Join(columns, ", ") + ") VALUES (" + strings.Join(holders, ", ") + ")"
+	// A pause and a periodic save can overlap. Keep the user/lesson key fixed
+	// and let PostgreSQL update the same row under the caller's RLS policies.
+	if query.Table == "lesson_progress" && query.OnConflict == "user_id,lesson_id" {
+		text += ` ON CONFLICT (user_id, lesson_id) DO UPDATE SET
+			course_id = EXCLUDED.course_id, video_id = EXCLUDED.video_id,
+			current_seconds = EXCLUDED.current_seconds, duration_seconds = EXCLUDED.duration_seconds,
+			progress_percent = EXCLUDED.progress_percent, is_completed = EXCLUDED.is_completed,
+			completed_at = EXCLUDED.completed_at, last_watched_at = EXCLUDED.last_watched_at`
+	}
+	text += " RETURNING " + returning(query)
 	rows, err := s.queryMaps(ctx, caller, text, args)
 	return platform.Result{Rows: rows}, err
 }

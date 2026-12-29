@@ -72,6 +72,27 @@ func (c *Client) RefreshOnline(ctx context.Context, userID string) error {
 	return c.rdb.Set(ctx, onlineKey(userID), "1", config.OnlineDeviceTTL).Err()
 }
 
+// Native HLS clients cannot send a Bearer header. The opaque ticket grants
+// access to just this video, never to the user's other APIs.
+func (c *Client) SavePlaybackTicket(ctx context.Context, videoID, ticket, userID string, ttl time.Duration) error {
+	if ttl <= 0 {
+		return fmt.Errorf("playback session expired")
+	}
+	return c.rdb.Set(ctx, "video:ticket:"+videoID+":"+ticket, userID, ttl).Err()
+}
+
+func (c *Client) PlaybackUser(ctx context.Context, videoID, ticket string) (string, error) {
+	return c.rdb.Get(ctx, "video:ticket:"+videoID+":"+ticket).Result()
+}
+
+func (c *Client) Playlist(ctx context.Context, version string) ([]byte, error) {
+	return c.rdb.Get(ctx, "video:playlist:"+version).Bytes()
+}
+
+func (c *Client) SavePlaylist(ctx context.Context, version string, raw []byte) error {
+	return c.rdb.Set(ctx, "video:playlist:"+version, raw, time.Minute).Err()
+}
+
 func segmentKey(userID, videoID, segment string) string {
 	return fmt.Sprintf("video:seg:%s:%s:%s", userID, videoID, segment)
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -64,7 +65,12 @@ func main() {
 	videoHandler := handler.NewVideoHandler(videoSvc, playbackSvc)
 	authHandler := handler.NewAuthHandler(authSvc)
 
-	r := gin.Default()
+	r := gin.New()
+	// Log the route and timing without credentials from HLS query strings.
+	r.Use(gin.LoggerWithFormatter(func(p gin.LogFormatterParams) string {
+		return fmt.Sprintf("[GIN] %s | %d | %v | %s | %s %q\n",
+			p.TimeStamp.Format("2006/01/02 - 15:04:05"), p.StatusCode, p.Latency, p.ClientIP, p.Method, p.Request.URL.Path)
+	}), gin.Recovery())
 	r.Use(middleware.CORS(cfg.CORSOrigins))
 	r.GET("/health", handler.Health)
 	lifetime, stopSupport := context.WithCancel(context.Background())
@@ -80,7 +86,7 @@ func main() {
 			videos.GET("", videoHandler.List)
 			videos.GET("/:id", videoHandler.Detail)
 			videos.GET("/:id/play", authMiddleware.RequireAuthFromQuery(), videoHandler.Play)
-			videos.GET("/:id/media/*filepath", authMiddleware.RequireAuthFromQuery(), videoHandler.Media)
+			videos.GET("/:id/media/*filepath", authMiddleware.RequireMediaAuth(redis.PlaybackUser), videoHandler.Media)
 
 			authGroup := videos.Group("", authMiddleware.RequireAuth())
 			authGroup.POST("/:id/segments", videoHandler.ReportSegment)
