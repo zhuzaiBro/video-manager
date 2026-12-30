@@ -57,3 +57,25 @@ func TestPlaybackTicketLifetime(t *testing.T) {
 		}
 	}
 }
+
+func TestOpeningAndOriginalShareAccessRules(t *testing.T) {
+	raw := []byte("#EXTM3U\n#EXT-X-MAP:URI=\"intro_123_init.mp4\"\n#EXTINF:6,\nintro_123_index0.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"v123_init.mp4\"\n#EXTINF:6,\nv123_index1.m4s\n")
+	ticket := uuid.NewString()
+	obj, err := ticketPlaylist(raw, ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer obj.Body.Close()
+	data, err := io.ReadAll(obj.Body)
+	if err != nil || strings.Count(string(data), "?ticket="+ticket) != 4 {
+		t.Fatal("missing ticket")
+	}
+	for _, file := range []string{"intro_123_init.mp4", "intro_123_index0.m4s", "v123_init.mp4", "v123_index1.m4s"} {
+		if !previewAsset(raw, file) || !strings.Contains(string(data), file+"?ticket="+ticket) {
+			t.Fatalf("wrong access for %s", file)
+		}
+	}
+	if previewAsset(raw, "intro_other_index0.m4s") {
+		t.Fatal("unlisted intro accepted")
+	}
+}

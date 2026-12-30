@@ -90,7 +90,7 @@ func (c *Client) Playlist(ctx context.Context, version string) ([]byte, error) {
 }
 
 func (c *Client) SavePlaylist(ctx context.Context, version string, raw []byte) error {
-	return c.rdb.Set(ctx, "video:playlist:"+version, raw, time.Minute).Err()
+	return c.rdb.Set(ctx, "video:playlist:"+version, raw, 10*time.Minute).Err()
 }
 
 func segmentKey(userID, videoID, segment string) string {
@@ -124,4 +124,23 @@ func (c *Client) SupportTypingFor(ctx context.Context, session string) (int64, e
 		return 0, err
 	}
 	return max(int64(0), int64(rows[0].Score)-time.Now().UnixMilli()), nil
+}
+
+// Only unticketed, per-version playlists are stored here. The original
+// playlist remains the fallback if an optimized copy is unavailable.
+func (c *Client) StartupPlaylist(ctx context.Context, version string) ([]byte, error) {
+	return c.rdb.Get(ctx, "video:startup:"+version).Bytes()
+}
+
+func (c *Client) SaveStartupPlaylist(ctx context.Context, version string, raw []byte) error {
+	return c.rdb.Set(ctx, "video:startup:"+version, raw, 0).Err()
+}
+
+// Cache only raw init segments, never signed URLs or viewer-specific tickets.
+func (c *Client) InitSegment(ctx context.Context, key string) ([]byte, error) {
+	return c.rdb.Get(ctx, "video:init:"+key).Bytes()
+}
+
+func (c *Client) SaveInitSegment(ctx context.Context, key string, data []byte) error {
+	return c.rdb.Set(ctx, "video:init:"+key, data, time.Hour).Err()
 }

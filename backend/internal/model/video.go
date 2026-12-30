@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,4 +34,8 @@ type Video struct {
 
 func (Video) TableName() string {
 	return "videos"
+}
+
+func (v *Video) MediaVersion() string {
+	return fmt.Sprintf("%s:%d", v.ID, v.UpdatedAt.UnixNano())
 }

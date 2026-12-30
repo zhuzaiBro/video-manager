@@ -145,8 +145,13 @@ func playbackExpiry(now time.Time, ttl time.Duration, sessionExpiry time.Time) t
 
 // Only the source playlist is shared. Never put personalized URLs in COS or
 // reuse a rewritten playlist between viewers.
-func (s *PlaybackService) playlist(ctx context.Context, video *model.Video) ([]byte, error) {
-	version := fmt.Sprintf("%s:%d", video.ID, video.UpdatedAt.UnixNano())
+func (s *PlaybackService) playlist(ctx context.Context, video *model.Video, startup bool) ([]byte, error) {
+	version := video.MediaVersion()
+	if startup {
+		if raw, err := s.redis.StartupPlaylist(ctx, version); err == nil {
+			return raw, nil
+		}
+	}
 	raw, err := s.redis.Playlist(ctx, version)
 	if err != nil {
 		resp, err := s.cos.GetObject(ctx, s.cos.ObjectKey(video.ID, "index.m3u8"))
@@ -194,7 +199,7 @@ type MediaObject struct {
 	RedirectURL string
 }
 
-func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID uuid.UUID, filename, ticket, ip string, native bool) (*MediaObject, error) {
+func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID uuid.UUID, filename, ticket, ip string, native, startup bool) (*MediaObject, error) {
 	if err := validateMediaFilename(filename); err != nil {
 		return nil, err
 	}
@@ -207,7 +212,10 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 		if ticket == "" && userID != PreviewViewer {
 			return nil, ErrVideoNotFound
 		}
-		raw, err := s.playlist(ctx, video)
+		// An optimized opening has its own map and first segment. Validate
+		// those against this exact video version, even on a direct preview URL.
+		optimized := (filename == "index.m3u8" && startup) || strings.HasPrefix(filename, "intro_")
+		raw, err := s.playlist(ctx, video, optimized)
 		if err != nil {
 			return nil, err
 		}
@@ -232,7 +240,10 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 	cosKey := s.cos.ObjectKey(videoID, filename)
 	// Only proxy tiny init files and older native players that cannot follow
 	// cross-origin redirects. Full segments use the storage delivery network.
-	if (userID == PreviewViewer || ticket != "") && (native || strings.HasSuffix(filename, "init.mp4")) {
+	if (userID == PreviewViewer || ticket != "") && strings.HasSuffix(filename, "init.mp4") {
+		return s.initSegment(ctx, video.MediaVersion()+":"+filename, cosKey)
+	}
+	if (userID == PreviewViewer || ticket != "") && native {
 		resp, err := s.cos.GetObject(ctx, cosKey)
 		if err != nil {
 			return nil, err
@@ -251,6 +262,25 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 	}
 
 	return &MediaObject{RedirectURL: presigned}, nil
+}
+
+// Called only after the lesson, ticket and publication checks above.
+func (s *PlaybackService) initSegment(ctx context.Context, key, object string) (*MediaObject, error) {
+	data, err := s.redis.InitSegment(ctx, key)
+	if err != nil {
+		resp, err := s.cos.GetObject(ctx, object)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		const maxInit = 128 << 10
+		data, err = io.ReadAll(io.LimitReader(resp.Body, maxInit+1))
+		if err != nil || len(data) == 0 || len(data) > maxInit {
+			return nil, errors.New("invalid init segment")
+		}
+		_ = s.redis.SaveInitSegment(ctx, key, data)
+	}
+	return &MediaObject{Body: io.NopCloser(bytes.NewReader(data)), ContentType: "video/mp4", Length: int64(len(data))}, nil
 }
 
 func (s *PlaybackService) apiBase() string {

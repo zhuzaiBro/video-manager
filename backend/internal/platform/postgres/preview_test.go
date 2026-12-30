@@ -69,7 +69,7 @@ func TestPreviewWithoutPlaybackTicket(t *testing.T) {
 		}
 	}
 	exec("UPDATE lessons SET is_free = false")
-	for _, path := range []string{"", "/index.m3u8", "/init.mp4", "/index0.m4s"} {
+	for _, path := range []string{"", "/index.m3u8", "/init.mp4", "/index0.m4s", "/index.m3u8?startup=1", "/intro_123_init.mp4", "/intro_123_index0.m4s"} {
 		get(path, 404)
 	}
 	exec("UPDATE lessons SET is_free = true; UPDATE courses SET status = 'archived'")
