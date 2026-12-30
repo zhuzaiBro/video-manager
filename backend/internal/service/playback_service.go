@@ -24,6 +24,7 @@ import (
 // The public route sets this marker internally. Older guest tickets may
 // still resolve to it until they expire.
 const PreviewViewer = "guest-preview"
+const previewURLLifetime = 2 * time.Minute
 
 type PlaybackService struct {
 	platformDB     *sql.DB
@@ -199,7 +200,7 @@ type MediaObject struct {
 	RedirectURL string
 }
 
-func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID uuid.UUID, filename, ticket, ip string, native, startup bool) (*MediaObject, error) {
+func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID uuid.UUID, filename, ticket, ip string, native bool, startup string) (*MediaObject, error) {
 	if err := validateMediaFilename(filename); err != nil {
 		return nil, err
 	}
@@ -214,14 +215,20 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 		}
 		// An optimized opening has its own map and first segment. Validate
 		// those against this exact video version, even on a direct preview URL.
-		optimized := (filename == "index.m3u8" && startup) || strings.HasPrefix(filename, "intro_")
+		optimized := (filename == "index.m3u8" && (startup == "1" || startup == "native")) || strings.HasPrefix(filename, "intro_")
 		raw, err := s.playlist(ctx, video, optimized)
 		if err != nil {
 			return nil, err
 		}
 		if filename == "index.m3u8" {
 			if ticket == "" {
-				// The original HLS paths are relative to this public preview.
+				// Only the public trial may skip the first redirect. All paid
+				// requests keep their tickets and per-segment usage checks.
+				if startup == "native" && userID == PreviewViewer {
+					raw = previewOpening(raw, func(name string) (string, error) {
+						return s.cos.PresignedGetURL(ctx, s.cos.ObjectKey(videoID, name), previewURLLifetime)
+					})
+				}
 				return playlistObject(raw), nil
 			}
 			return ticketPlaylist(raw, ticket)
@@ -254,7 +261,7 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 	if userID == PreviewViewer {
 		// The stable public URL never expires. A redirect only delegates this
 		// single object read to the private bucket and needs no viewer token.
-		expire = 2 * time.Minute
+		expire = previewURLLifetime
 	}
 	presigned, err := s.cos.PresignedGetURL(ctx, cosKey, expire)
 	if err != nil {
@@ -262,6 +269,29 @@ func (s *PlaybackService) ServeMedia(ctx context.Context, userID string, videoID
 	}
 
 	return &MediaObject{RedirectURL: presigned}, nil
+}
+
+// WebKit can request many byte ranges for the first fragment. Sign that one
+// object once per response, never in the shared playlist. The rest stay relative
+// so a long lesson won't run into expired URLs as it plays.
+func previewOpening(raw []byte, sign func(string) (string, error)) []byte {
+	lines := bytes.Split(raw, []byte{'\n'})
+	for i, line := range lines {
+		name := strings.TrimSpace(string(line))
+		if name == "" || strings.HasPrefix(name, "#") {
+			continue
+		}
+		if !strings.HasSuffix(name, ".m4s") || validateMediaFilename(name) != nil || strings.ContainsAny(name, "?#%:") {
+			return raw
+		}
+		direct, err := sign(name)
+		if err != nil || direct == "" {
+			return raw
+		}
+		lines[i] = []byte(direct)
+		return bytes.Join(lines, []byte{'\n'})
+	}
+	return raw
 }
 
 // Called only after the lesson, ticket and publication checks above.

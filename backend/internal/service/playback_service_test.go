@@ -79,3 +79,33 @@ func TestOpeningAndOriginalShareAccessRules(t *testing.T) {
 		t.Fatal("unlisted intro accepted")
 	}
 }
+
+func TestNativePreviewOpening(t *testing.T) {
+	const raw = "#EXTM3U\n#EXT-X-MAP:URI=\"intro_12_init.mp4\"\n#EXTINF:6,\nintro_12_index0.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"v123_init.mp4\"\n#EXTINF:6,\nv123_index1.m4s\n"
+	const direct = "https://media.example/first.m4s?key=one&time=2"
+	data := []byte(raw)
+	count := 0
+	got := previewOpening(data, func(name string) (string, error) {
+		count++
+		if name != "intro_12_index0.m4s" {
+			t.Fatalf("unexpected signing request: %s", name)
+		}
+		return direct, nil
+	})
+	if string(got) != strings.Replace(raw, "intro_12_index0.m4s", direct, 1) || string(data) != raw || count != 1 {
+		t.Fatal("only the first fragment in this response may change")
+	}
+	if got := previewOpening(data, func(string) (string, error) { return "", io.EOF }); string(got) != raw {
+		t.Fatal("a signing failure should preserve the relative playlist")
+	}
+	for _, name := range []string{"../other.m4s", "other/path.m4s", "https://other/video.m4s", "source.mp4", "file?key=other.m4s", "%2e%2e.m4s"} {
+		input := strings.Replace(raw, "intro_12_index0.m4s", name, 1)
+		res := previewOpening([]byte(input), func(string) (string, error) {
+			t.Fatal("unexpected signing request")
+			return "", nil
+		})
+		if string(res) != input {
+			t.Fatal("unexpected redirect")
+		}
+	}
+}

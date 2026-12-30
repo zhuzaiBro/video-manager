@@ -144,7 +144,7 @@ func (h *VideoHandler) serveMedia(c *gin.Context, userID, ticket string) {
 	filename := strings.TrimPrefix(c.Param("filepath"), "/")
 	// Older native players reject a cross-origin redirect from an API-hosted playlist.
 	native := c.GetHeader("Sec-Fetch-Mode") == "no-cors" && c.GetHeader("Sec-Fetch-Dest") == "video"
-	obj, err := h.playback.ServeMedia(c.Request.Context(), userID, id, filename, ticket, c.ClientIP(), native, c.Query("startup") == "1")
+	obj, err := h.playback.ServeMedia(c.Request.Context(), userID, id, filename, ticket, c.ClientIP(), native, c.Query("startup"))
 	if err != nil {
 		writePlaybackError(c, err)
 		return
